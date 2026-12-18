@@ -1,0 +1,256 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+  SUPERADMIN
+}
+
+enum ContentType {
+  ANIME
+  MOVIE
+  OVA
+  SPECIAL
+}
+
+enum PublishStatus {
+  DRAFT
+  REVIEW
+  PUBLISHED
+  ARCHIVED
+  SCHEDULED
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String?
+  name          String?
+  avatar        String?
+  role          Role      @default(USER)
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  watchHistory  WatchHistory[]
+  watchlist     Watchlist[]
+  subscriptions Subscription[]
+  notifications Notification[]
+  createdContent Content[] @relation("ContentCreator")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Genre {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  content   Content[] @relation("ContentGenres")
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  content   Content[] @relation("ContentTags")
+}
+
+model Studio {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  content   Content[] @relation("ContentContentStudios")
+}
+
+model Content {
+  id            String         @id @default(cuid())
+  slug          String         @unique
+  title         String
+  titleNative   String?
+  synopsis      String         @db.Text
+  type          ContentType
+  status        PublishStatus  @default(DRAFT)
+  maturityRating String        // TV-14, TV-MA, PG-13, etc.
+  releaseYear   Int
+  posterUrl     String
+  bannerUrl     String?
+  trailerUrl    String?
+  averageRating Float?         @default(0)
+  totalViews    Int            @default(0)
+  genres        Genre[]        @relation("ContentGenres")
+  tags          Tag[]          @relation("ContentTags")
+  studios       Studio[]       @relation("ContentContentStudios")
+  seasons       Season[]
+  episodes      Episode[]
+  createdBy     User           @relation("ContentCreator", fields: [createdById], references: [id])
+  createdById   String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  publishedAt   DateTime?
+
+  @@index([status])
+  @@index([type])
+  @@index([releaseYear])
+}
+
+model Season {
+  id           String   @id @default(cuid())
+  contentId    String
+  content      Content  @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  seasonNumber Int
+  title        String?
+  episodeCount Int      @default(0)
+  episodes     Episode[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([contentId, seasonNumber])
+}
+
+model Episode {
+  id              String         @id @default(cuid())
+  contentId       String
+  content         Content        @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  seasonId        String
+  season          Season         @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  episodeNumber   Int
+  title           String
+  synopsis        String?        @db.Text
+  duration        Int            // seconds
+  hlsManifestUrl  String?
+  thumbnailUrls   String[]       // sprite sheet URLs
+  skipTimes       Json?          // {intro: [start,end], credits: [start,end]}
+  subtitles       Subtitle[]
+  audioTracks     AudioTrack[]
+  publishStatus   PublishStatus  @default(DRAFT)
+  scheduledAt     DateTime?
+  publishedAt     DateTime?
+  viewCount       Int            @default(0)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@unique([contentId, seasonId, episodeNumber])
+  @@index([publishStatus])
+}
+
+model Subtitle {
+  id        String  @id @default(cuid())
+  episodeId String
+  episode   Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  language  String  // ISO 639-1
+  label     String  // "English", "日本語"
+  vttUrl    String
+  isDefault Boolean @default(false)
+  isCC      Boolean @default(false) // closed captions
+
+  @@unique([episodeId, language])
+}
+
+model AudioTrack {
+  id        String  @id @default(cuid())
+  episodeId String
+  episode   Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  language  String
+  label     String  // "Japanese", "English Dub"
+  hlsUrl    String
+  isDefault Boolean @default(false)
+
+  @@unique([episodeId, language])
+}
+
+model WatchHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  episodeId String
+  episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  progress  Int      // seconds
+  completed Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, episodeId])
+  @@index([userId, updatedAt])
+}
+
+model Watchlist {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contentId String
+  content   Content  @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, contentId])
+}
+
+model Subscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contentId String
+  content   Content  @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, contentId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   // NEW_EPISODE, NEW_SEASON, CONTENT_RELEASED
+  title     String
+  message   String
+  read      Boolean  @default(false)
+  data      Json?
+  createdAt DateTime @default(now())
+
+  @@index([userId, read])
+}
+
+model Setting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
